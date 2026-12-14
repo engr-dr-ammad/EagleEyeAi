@@ -10,14 +10,10 @@ from datetime import datetime
 from config import settings
 from agents import ComplianceAgent, AgentCoordinator, ResearchContext
 from compliance import ResearchPurpose
+from workflows import research_workflow
 
 logging.basicConfig(level=settings.log_level)
 logger = logging.getLogger(__name__)
-
-# Global instances
-compliance_agent = ComplianceAgent()
-coordinator = AgentCoordinator()
-coordinator.register_agent(compliance_agent)
 
 
 class AuthorizationInput(BaseModel):
@@ -111,7 +107,7 @@ async def validate_research(request: ResearchRequest):
         )
 
         # Execute compliance check
-        compliance_result = await coordinator.execute_agent(
+        compliance_result = await research_workflow.coordinator.execute_agent(
             "compliance-agent", research_context
         )
 
@@ -120,14 +116,14 @@ async def validate_research(request: ResearchRequest):
                 status="rejected",
                 message=compliance_result.content,
                 metadata=compliance_result.metadata,
-                audit_trail=compliance_agent.get_audit_trail(),
+                audit_trail=research_workflow.compliance_agent.get_audit_trail(),
             )
 
         return ResearchResponse(
             status="approved",
             message=compliance_result.content,
             metadata=compliance_result.metadata,
-            audit_trail=compliance_agent.get_audit_trail(),
+            audit_trail=research_workflow.compliance_agent.get_audit_trail(),
         )
 
     except ValueError as e:
@@ -137,45 +133,131 @@ async def validate_research(request: ResearchRequest):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@app.post("/research/execute")
-async def execute_research(request: ResearchRequest):
+@app.post("/research/professional")
+async def execute_professional_research(request: ResearchRequest):
     """
-    Execute full research workflow.
-    Prerequisites: Request must pass compliance validation first.
+    Execute comprehensive professional background research.
+    Workflow: Compliance → Discovery → Identity → Professional → Timeline → Correlation
     """
-    # First, validate compliance
-    validation_response = await validate_research(request)
+    try:
+        auth_context = {
+            "purpose": request.authorization.purpose,
+            "requestor_id": request.authorization.requestor_id,
+            "requestor_organization": request.authorization.requestor_organization,
+            "authorized_target": request.authorization.authorized_target,
+            "justification": request.authorization.justification,
+            "documented_lawful_basis": request.authorization.documented_lawful_basis,
+            "created_at": datetime.utcnow().isoformat(),
+            "expires_at": request.authorization.expires_at,
+        }
 
-    if validation_response["status"] == "rejected":
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "message": validation_response["message"],
-                "audit_trail": validation_response["audit_trail"],
-            },
+        research_context = ResearchContext(
+            query=request.query,
+            purpose=request.authorization.purpose,
+            requestor_id=request.authorization.requestor_id,
+            authorization_context=auth_context,
         )
 
-    return {
-        "status": "execution_initiated",
-        "message": "Research request queued for multi-agent processing",
-        "request_id": f"research_{datetime.utcnow().timestamp()}",
-        "compliance": validation_response,
-    }
+        # Execute professional research workflow
+        result = await research_workflow.execute_professional_research(research_context)
+        return result
+
+    except Exception as e:
+        logger.error(f"Professional research error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/research/business-intelligence")
+async def execute_business_intelligence(request: ResearchRequest):
+    """
+    Execute business intelligence research workflow.
+    Focuses on company and corporate information.
+    """
+    try:
+        auth_context = {
+            "purpose": request.authorization.purpose,
+            "requestor_id": request.authorization.requestor_id,
+            "requestor_organization": request.authorization.requestor_organization,
+            "authorized_target": request.authorization.authorized_target,
+            "justification": request.authorization.justification,
+            "documented_lawful_basis": request.authorization.documented_lawful_basis,
+            "created_at": datetime.utcnow().isoformat(),
+            "expires_at": request.authorization.expires_at,
+        }
+
+        research_context = ResearchContext(
+            query=request.query,
+            purpose=request.authorization.purpose,
+            requestor_id=request.authorization.requestor_id,
+            authorization_context=auth_context,
+        )
+
+        result = await research_workflow.execute_business_intelligence(research_context)
+        return result
+
+    except Exception as e:
+        logger.error(f"Business intelligence error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/research/quick-search")
+async def execute_quick_search(request: ResearchRequest):
+    """
+    Execute lightweight search workflow (compliance + discovery only).
+    Fastest execution for basic searches.
+    """
+    try:
+        auth_context = {
+            "purpose": request.authorization.purpose,
+            "requestor_id": request.authorization.requestor_id,
+            "requestor_organization": request.authorization.requestor_organization,
+            "authorized_target": request.authorization.authorized_target,
+            "justification": request.authorization.justification,
+            "documented_lawful_basis": request.authorization.documented_lawful_basis,
+            "created_at": datetime.utcnow().isoformat(),
+            "expires_at": request.authorization.expires_at,
+        }
+
+        research_context = ResearchContext(
+            query=request.query,
+            purpose=request.authorization.purpose,
+            requestor_id=request.authorization.requestor_id,
+            authorization_context=auth_context,
+        )
+
+        result = await research_workflow.execute_lightweight_search(research_context)
+        return result
+
+    except Exception as e:
+        logger.error(f"Quick search error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/agents/status")
 async def get_agent_status():
     """Retrieve status of all registered agents."""
+    return research_workflow.get_agent_status()
+
+
+@app.get("/workflows/history")
+async def get_workflow_history():
+    """Retrieve workflow execution history."""
     return {
-        "agents": [
-            {
-                "id": agent.agent_id,
-                "name": agent.name,
-                "message_count": len(agent.get_history()),
-            }
-            for agent in coordinator.agents.values()
+        "total_workflows": len(research_workflow.get_workflow_history()),
+        "workflows": research_workflow.get_workflow_history()[-20:],
+    }
+
+
+@app.get("/workflows/status")
+async def get_workflow_status():
+    """Retrieve current workflow status."""
+    return {
+        "workflow_types": [
+            "professional_research",
+            "business_intelligence",
+            "quick_search",
         ],
-        "execution_history_size": len(coordinator.get_execution_history()),
+        "agent_summary": research_workflow.get_agent_status(),
     }
 
 
@@ -184,15 +266,33 @@ async def root():
     """API root endpoint."""
     return {
         "name": "Eagle Eye AI",
-        "version": "1.0.0",
-        "mode": "Phase 1 - Backend Foundation",
+        "version": "2.0.0",
+        "mode": "Phase 2 - Core Agents & Workflows",
         "endpoints": {
             "health": "/health",
-            "research_validate": "/research/validate",
-            "research_execute": "/research/execute",
-            "agents_status": "/agents/status",
             "compliance_audit": "/compliance/audit-trail",
+            "research": {
+                "validate": "/research/validate",
+                "professional": "/research/professional",
+                "business_intelligence": "/research/business-intelligence",
+                "quick_search": "/research/quick-search",
+            },
+            "agents": {
+                "status": "/agents/status",
+            },
+            "workflows": {
+                "status": "/workflows/status",
+                "history": "/workflows/history",
+            },
         },
+        "agents": [
+            "ComplianceAgent",
+            "DiscoveryAgent",
+            "IdentityAgent",
+            "ProfessionalAgent",
+            "CorrelationAgent",
+            "TimelineAgent",
+        ],
     }
 
 
