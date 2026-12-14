@@ -11,6 +11,8 @@ from config import settings
 from agents import ComplianceAgent, AgentCoordinator, ResearchContext
 from compliance import ResearchPurpose
 from workflows import research_workflow
+from reporting import report_generator
+from workspaces import workspace_manager
 
 logging.basicConfig(level=settings.log_level)
 logger = logging.getLogger(__name__)
@@ -258,6 +260,129 @@ async def get_workflow_status():
             "quick_search",
         ],
         "agent_summary": research_workflow.get_agent_status(),
+    }
+
+
+# Phase 4: Report Generation
+@app.post("/reports/generate")
+async def generate_report(request: ResearchRequest, format: str = "json"):
+    """Generate research report in specified format (json, csv, txt)."""
+    try:
+        # Validate research first
+        validation_response = await validate_research(request)
+        if validation_response["status"] == "rejected":
+            raise HTTPException(status_code=403, detail="Research validation failed")
+
+        # Execute research
+        auth_context = {
+            "purpose": request.authorization.purpose,
+            "requestor_id": request.authorization.requestor_id,
+            "requestor_organization": request.authorization.requestor_organization,
+            "authorized_target": request.authorization.authorized_target,
+            "justification": request.authorization.justification,
+            "documented_lawful_basis": request.authorization.documented_lawful_basis,
+            "created_at": datetime.utcnow().isoformat(),
+            "expires_at": request.authorization.expires_at,
+        }
+
+        research_context = ResearchContext(
+            query=request.query,
+            purpose=request.authorization.purpose,
+            requestor_id=request.authorization.requestor_id,
+            authorization_context=auth_context,
+        )
+
+        result = await research_workflow.execute_professional_research(research_context)
+        report = report_generator.generate_report(result, format=format)
+        return report
+
+    except Exception as e:
+        logger.error(f"Report generation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# Phase 4: Workspace Management
+@app.post("/workspaces/create")
+async def create_workspace(name: str, owner_id: str, description: str = ""):
+    """Create new workspace."""
+    workspace = workspace_manager.create_workspace(name, owner_id, description)
+    return {
+        "status": "created",
+        "workspace_id": workspace.workspace_id,
+        "name": workspace.name,
+        "owner_id": workspace.owner_id,
+        "created_at": workspace.created_at.isoformat(),
+    }
+
+
+@app.get("/workspaces/{workspace_id}/status")
+async def get_workspace_status(workspace_id: str):
+    """Get workspace status and statistics."""
+    status = workspace_manager.get_workspace_status(workspace_id)
+    return status
+
+
+@app.get("/workspaces")
+async def list_workspaces(owner_id: Optional[str] = None):
+    """List all workspaces, optionally filtered by owner."""
+    workspaces = workspace_manager.list_workspaces(owner_id)
+    return {
+        "count": len(workspaces),
+        "workspaces": [
+            {
+                "workspace_id": ws.workspace_id,
+                "name": ws.name,
+                "owner_id": ws.owner_id,
+                "created_at": ws.created_at.isoformat(),
+            }
+            for ws in workspaces
+        ],
+    }
+
+
+@app.post("/workspaces/{workspace_id}/members")
+async def add_workspace_member(workspace_id: str, member_id: str):
+    """Add member to workspace."""
+    success = workspace_manager.add_member(workspace_id, member_id)
+    return {
+        "status": "success" if success else "failed",
+        "member_added": success,
+        "workspace_id": workspace_id,
+        "member_id": member_id,
+    }
+
+
+@app.delete("/workspaces/{workspace_id}/members/{member_id}")
+async def remove_workspace_member(workspace_id: str, member_id: str):
+    """Remove member from workspace."""
+    success = workspace_manager.remove_member(workspace_id, member_id)
+    return {
+        "status": "success" if success else "failed",
+        "member_removed": success,
+        "workspace_id": workspace_id,
+        "member_id": member_id,
+    }
+
+
+@app.post("/workspaces/{workspace_id}/research")
+async def add_research_to_workspace(workspace_id: str, research_result: Dict[str, Any]):
+    """Add research result to workspace history."""
+    success = workspace_manager.add_research_to_workspace(workspace_id, research_result)
+    return {
+        "status": "success" if success else "failed",
+        "added": success,
+        "workspace_id": workspace_id,
+    }
+
+
+@app.get("/workspaces/{workspace_id}/research-history")
+async def get_workspace_research_history(workspace_id: str):
+    """Get research history for workspace."""
+    history = workspace_manager.get_workspace_research_history(workspace_id)
+    return {
+        "workspace_id": workspace_id,
+        "research_count": len(history),
+        "history": history[-20:],  # Last 20 research items
     }
 
 
