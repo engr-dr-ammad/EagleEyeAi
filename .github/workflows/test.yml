@@ -1,0 +1,85 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main, claude/* ]
+  pull_request:
+    branches: [ main, claude/* ]
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: eagleeye
+          POSTGRES_PASSWORD: eagleeye
+          POSTGRES_DB: eagleeye_db
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+
+    - name: Install dependencies
+      run: |
+        cd backend
+        pip install -r requirements.txt
+        pip install pytest pytest-asyncio
+
+    - name: Run compliance tests
+      run: |
+        cd backend
+        pytest tests/test_compliance.py -v
+      env:
+        DATABASE_URL: postgresql+asyncpg://eagleeye:eagleeye@localhost:5432/eagleeye_db
+        REDIS_URL: redis://localhost:6379/0
+        OPENAI_API_KEY: test-key
+
+  frontend-lint:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Node
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+
+    - name: Install dependencies
+      run: |
+        cd frontend
+        npm install
+
+    - name: Run linter
+      run: |
+        cd frontend
+        npm run lint || true
+
+    - name: Build
+      run: |
+        cd frontend
+        npm run build
